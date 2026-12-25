@@ -44,6 +44,22 @@ if your mount paths or service file differ.
 If a mounted file is 0 bytes and rclone cannot resolve it (e.g. offline), a
 notification is shown instead of opening an empty document.
 
+## Speed
+
+A Drive metadata lookup costs ~2-4 s because every `rclone lsjson` call goes
+over the network, so `open-docx` caches results locally:
+
+- Cache file: `~/.cache/open-docx/cache.tsv`
+  (`timestamp<TAB>path<TAB>Drive ID<TAB>content-type`).
+- On a cache miss, it lists the file's whole folder once
+  (`rclone lsjson --files-only --max-depth 1 --metadata`) and caches every
+  `.docx` in it. The first file in a folder takes ~2 s; siblings and repeat
+  opens take milliseconds.
+- A short "Opening document…" notification appears on a cache miss.
+- Entries expire after 7 days: a stale hit still opens immediately from cache
+  and refreshes that folder in the background.
+- Delete `~/.cache/open-docx/cache.tsv` to force a fresh lookup.
+
 ## Files
 
 - `open-docx` -> installed to `~/.local/bin/open-docx`

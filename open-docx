@@ -10,6 +10,9 @@ RCLONE_CONFIG="$HOME/.config/rclone/rclone.conf"
 LAPTOP_SERVICE="$HOME/.config/systemd/user/rclone-gdrive-laptop.service"
 FIREFOX="/usr/bin/firefox"
 LIBREOFFICE="/usr/bin/libreoffice"
+CACHE="$HOME/.cache/open-docx/cache.tsv"
+CACHE_TTL=$((7 * 24 * 3600))
+GOOGLE_DOC="application/vnd.google-apps.document"
 
 [ $# -ge 1 ] || exit 64
 path="$1"
@@ -21,10 +24,12 @@ open_doc() { nohup "$FIREFOX" "https://docs.google.com/document/d/$1/edit" >/dev
 
 case "$path" in
   "$MOUNT_MAIN/"*)
+    mount="$MOUNT_MAIN"
     rel="${path#"$MOUNT_MAIN/"}"
     rootflag=()
     ;;
   "$MOUNT_LAPTOP/"*)
+    mount="$MOUNT_LAPTOP"
     rel="${path#"$MOUNT_LAPTOP/"}"
     root_id=$(sed -n 's/.*--drive-root-folder-id=\([^ ]*\).*/\1/p' "$LAPTOP_SERVICE" 2>/dev/null | head -n1)
     if [[ -z "$root_id" ]]; then
@@ -39,13 +44,97 @@ case "$path" in
     ;;
 esac
 
-info=$(timeout 60 rclone lsjson "${rootflag[@]}" "gdrive:$rel" --stat --metadata --config "$RCLONE_CONFIG" 2>/dev/null)
-id=$(jq -r '.ID // empty' <<<"$info" 2>/dev/null)
-ctype=$(jq -r '.Metadata["content-type"] // empty' <<<"$info" 2>/dev/null)
+mkdir -p "${CACHE%/*}"
+dir=$(dirname -- "$rel")
+[[ "$dir" == "." ]] && dir=""
 
-if [[ -n "$id" && "$ctype" == "application/vnd.google-apps.document" ]]; then
-  open_doc "$id"
-elif [[ -z "$id" && ! -s "$path" ]]; then
+cache_entries_to_tsv() {  # stdin: rclone lsjson array, $1: dir prefix inside mount
+  jq -r --arg dir "$1" '
+    .[] | select(.IsDir | not)
+    | select((.Path // "") | test("\\.docx$"; "i"))
+    | [.ID, (.Metadata["content-type"] // ""),
+       (if $dir == "" then .Path else ($dir + "/" + .Path) end)]
+    | @tsv
+  ' 2>/dev/null
+}
+
+refresh_dir() {  # background prefetch of every .docx in a folder; $1: rel dir, rest: root flags
+  local d="$1"; shift
+  local remote_dir="gdrive:"
+  [[ -n "$d" ]] && remote_dir="gdrive:$d"
+  local tmp now eid ectype erel
+  tmp=$(mktemp) || return 0
+  if timeout 60 rclone lsjson "$@" "$remote_dir" --files-only --max-depth 1 \
+       --metadata --config "$RCLONE_CONFIG" >"$tmp" 2>/dev/null; then
+    now=$(date +%s)
+    while IFS=$'\t' read -r eid ectype erel; do
+      [[ -n "$erel" ]] && printf '%s\t%s\t%s\t%s\n' "$now" "$mount/$erel" "$eid" "$ectype" >> "$CACHE"
+    done < <(cache_entries_to_tsv "$d" < "$tmp")
+  fi
+  rm -f "$tmp"
+}
+
+# --- Fast path: cached path -> ID/content-type (no network) ---
+cache_line=""
+if [[ -f "$CACHE" ]]; then
+  cache_line=$(awk -F '\t' -v p="$path" '$2==p {line=$0} END{print line}' "$CACHE" 2>/dev/null)
+fi
+if [[ -n "$cache_line" ]]; then
+  IFS=$'\t' read -r ts _ id ctype <<<"$cache_line"
+  now=$(date +%s)
+  if (( now - ts > CACHE_TTL )); then
+    refresh_dir "$dir" "${rootflag[@]}" >/dev/null 2>&1 &
+  fi
+  if [[ "$ctype" == "$GOOGLE_DOC" && -n "$id" ]]; then
+    open_doc "$id"
+  else
+    open_writer
+  fi
+  exit 0
+fi
+
+# --- Cache miss: list the whole folder once (~2s) and cache all .docx in it ---
+notify "Opening document…"
+resolved=0
+id=""
+ctype=""
+tmp=$(mktemp)
+remote_dir="gdrive:"
+[[ -n "$dir" ]] && remote_dir="gdrive:$dir"
+if timeout 60 rclone lsjson "${rootflag[@]}" "$remote_dir" --files-only --max-depth 1 \
+     --metadata --config "$RCLONE_CONFIG" >"$tmp" 2>/dev/null; then
+  now=$(date +%s)
+  while IFS=$'\t' read -r eid ectype erel; do
+    [[ -n "$erel" ]] || continue
+    full="$mount/$erel"
+    printf '%s\t%s\t%s\t%s\n' "$now" "$full" "$eid" "$ectype" >> "$CACHE"
+    if [[ "$full" == "$path" ]]; then
+      id="$eid"
+      ctype="$ectype"
+      resolved=1
+    fi
+  done < <(cache_entries_to_tsv "$dir" < "$tmp")
+fi
+rm -f "$tmp"
+
+# Fallback: single-file lookup if the folder listing did not produce the file
+if [[ $resolved -eq 0 ]]; then
+  info=$(timeout 60 rclone lsjson "${rootflag[@]}" "gdrive:$rel" --stat --metadata --config "$RCLONE_CONFIG" 2>/dev/null)
+  id=$(jq -r '.ID // empty' <<<"$info" 2>/dev/null)
+  ctype=$(jq -r '.Metadata["content-type"] // empty' <<<"$info" 2>/dev/null)
+  if [[ -n "$id" ]]; then
+    printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$path" "$id" "$ctype" >> "$CACHE"
+    resolved=1
+  fi
+fi
+
+if [[ $resolved -eq 1 ]]; then
+  if [[ "$ctype" == "$GOOGLE_DOC" && -n "$id" ]]; then
+    open_doc "$id"
+  else
+    open_writer
+  fi
+elif [[ ! -s "$path" ]]; then
   notify "Can't reach Google Drive — this looks like an online-only Google Doc."
   exit 1
 else
