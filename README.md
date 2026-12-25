@@ -1,4 +1,4 @@
-# linux-docx-google-docs
+# fedora-docx-google-docs
 
 Open native Google Docs (shown as `.docx` on an rclone Google Drive mount)
 directly in Google Docs in Firefox, while real Word `.docx` files open in
