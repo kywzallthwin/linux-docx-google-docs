@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Open .docx files the way Google Drive for Desktop does on Windows:
+#   - native Google Docs (shown as .docx inside an rclone mount) -> Google Docs in Firefox
+#   - real Word .docx files (local or binary files in Drive)     -> LibreOffice Writer
+set -u
+
+MOUNT_MAIN="$HOME/GoogleDrive"
+MOUNT_LAPTOP="$HOME/GoogleDrive-Laptop"
+RCLONE_CONFIG="$HOME/.config/rclone/rclone.conf"
+LAPTOP_SERVICE="$HOME/.config/systemd/user/rclone-gdrive-laptop.service"
+FIREFOX="/usr/bin/firefox"
+LIBREOFFICE="/usr/bin/libreoffice"
+
+[ $# -ge 1 ] || exit 64
+path="$1"
+[ -f "$path" ] || exit 66
+
+notify() { command -v notify-send >/dev/null 2>&1 && notify-send "Google Docs" "$1" || true; }
+open_writer() { nohup "$LIBREOFFICE" --writer "$path" >/dev/null 2>&1 & }
+open_doc() { nohup "$FIREFOX" "https://docs.google.com/document/d/$1/edit" >/dev/null 2>&1 & }
+
+case "$path" in
+  "$MOUNT_MAIN/"*)
+    rel="${path#"$MOUNT_MAIN/"}"
+    rootflag=()
+    ;;
+  "$MOUNT_LAPTOP/"*)
+    rel="${path#"$MOUNT_LAPTOP/"}"
+    root_id=$(sed -n 's/.*--drive-root-folder-id=\([^ ]*\).*/\1/p' "$LAPTOP_SERVICE" 2>/dev/null | head -n1)
+    if [[ -z "$root_id" ]]; then
+      notify "Cannot read the Google Drive-Laptop root folder ID."
+      exit 1
+    fi
+    rootflag=(--drive-root-folder-id="$root_id")
+    ;;
+  *)
+    open_writer
+    exit 0
+    ;;
+esac
+
+info=$(timeout 60 rclone lsjson "${rootflag[@]}" "gdrive:$rel" --stat --metadata --config "$RCLONE_CONFIG" 2>/dev/null)
+id=$(jq -r '.ID // empty' <<<"$info" 2>/dev/null)
+ctype=$(jq -r '.Metadata["content-type"] // empty' <<<"$info" 2>/dev/null)
+
+if [[ -n "$id" && "$ctype" == "application/vnd.google-apps.document" ]]; then
+  open_doc "$id"
+elif [[ -z "$id" && ! -s "$path" ]]; then
+  notify "Can't reach Google Drive — this looks like an online-only Google Doc."
+  exit 1
+else
+  open_writer
+fi

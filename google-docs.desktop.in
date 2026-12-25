@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Google Docs
+Comment=Open Google Docs in the browser; real Word files in LibreOffice
+Exec=@OPEN_DOCX@ %f
+Icon=firefox
+Terminal=false
+NoDisplay=false
+Categories=Office;
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;
+StartupNotify=false
