@@ -115,3 +115,7 @@ Then double-click:
 or restore `~/.config/mimeapps.list.bak.google-docs`, remove the installed
 `open-docx` and `google-docs.desktop`, and run
 `update-desktop-database ~/.local/share/applications`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
