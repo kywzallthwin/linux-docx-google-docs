@@ -4,6 +4,16 @@ Open native Google Docs (shown as `.docx` on an rclone Google Drive mount)
 directly in Google Docs in Firefox, while real Word `.docx` files open in
 LibreOffice Writer.
 
+## Compatibility
+
+- **Tested:** Fedora 45, KDE Plasma 6.8.4 on Wayland, Firefox 162, rclone 1.76.1.
+- **Expected to work:** most Linux desktops with XDG desktop integration, Bash, `jq`, `notify-send`, Firefox, LibreOffice, and rclone, including Fedora, Arch Linux, openSUSE, and Debian/Ubuntu/Kubuntu families.
+- **Desktop environments:** desktop-independent XDG environments such as KDE Plasma, GNOME, XFCE, Cinnamon, MATE, and LXQt.
+- **Caveats:** `open-docx` currently assumes Firefox at `/usr/bin/firefox`, LibreOffice at `/usr/bin/libreoffice`, and the laptop folder ID in a systemd user unit. Flatpak/Snap installs, custom paths, or non-systemd setups need edits to those assumptions.
+- **Not supported as-is:** non-Linux systems.
+
+Only Fedora 45 KDE Plasma 6.8.4 Wayland has been tested; other distributions and desktops are expected to work where the requirements are met.
+
 ## Problem
 
 When Google Drive is mounted with `rclone mount`, native Google Docs are
